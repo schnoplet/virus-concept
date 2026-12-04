@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>PC Unlock</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100svh; display:flex; align-items:center; justify-content:center;
+         background:#17092e; color:#fff; font-family:system-ui,"Segoe UI",sans-serif; }
+  /* aurora background: purple base + magenta wave glow (liquid-glass reference) */
+  body::before { content:""; position:fixed; inset:0; z-index:-2;
+    background:
+      radial-gradient(58% 52% at 66% 66%, rgba(255,26,140,.48), transparent 66%),
+      radial-gradient(46% 40% at 24% 18%, rgba(124,58,237,.42), transparent 70%),
+      radial-gradient(120% 120% at 50% 50%, #2a1245, #17092e 80%); }
+  /* fine grain, like the reference images */
+  body::after { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; opacity:.4;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.16'/%3E%3C/svg%3E"); }
+
+  main { width:min(92vw,400px); padding:20px 0; }
+  section { background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.16);
+            border-radius:28px; padding:30px 26px; text-align:center;
+            backdrop-filter:blur(24px) saturate(150%); -webkit-backdrop-filter:blur(24px) saturate(150%);
+            box-shadow:inset 0 1px 0 rgba(255,255,255,.28), 0 30px 70px rgba(0,0,0,.5); }
+  .lead { color:rgba(255,255,255,.75); margin:2px 0 4px; font-size:.95rem; }
+
+  .otp { display:flex; gap:10px; justify-content:center; margin:24px 0 6px; }
+  .otp input { width:42px; height:58px; background:none; border:none; border-bottom:2px solid rgba(255,255,255,.35);
+               color:#fff; font-size:2rem; text-align:center; font-family:ui-monospace,Consolas,monospace;
+               outline:none; caret-color:#ff4fa8; transition:border-color .15s; }
+  .otp input:focus { border-bottom-color:#ff4fa8; }
+
+  #count { display:inline-block; margin:14px 0 2px; padding:7px 16px; border-radius:999px;
+           background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.16);
+           box-shadow:inset 0 1px 0 rgba(255,255,255,.22);
+           font-size:.88rem; color:#e8e2f2; }
+  #count:empty { display:none; }
+  .err { color:#ff8ab8; min-height:1.2em; margin:10px 0 6px; font-size:.88rem; }
+
+  button { display:inline-flex; align-items:center; justify-content:center; gap:9px;
+           width:100%; margin-top:10px; padding:14px 22px; border-radius:999px; cursor:pointer;
+           font-size:1.02rem; font-weight:600; color:#fff; letter-spacing:.01em;
+           background:linear-gradient(180deg, rgba(255,255,255,.17), rgba(255,255,255,.05));
+           border:1px solid rgba(255,255,255,.32);
+           box-shadow:inset 0 1px 0 rgba(255,255,255,.38), 0 12px 26px rgba(0,0,0,.35);
+           transition:background .15s, transform .06s; }
+  button:hover { background:linear-gradient(180deg, rgba(255,255,255,.24), rgba(255,255,255,.08)); }
+  button:active { transform:scale(.98); }
+  button:disabled { opacity:.45; cursor:default; }
+  button svg { width:18px; height:18px; flex:none; }
+  .link { background:none; width:auto; margin-top:4px; padding:6px 10px; box-shadow:none;
+          border:none; backdrop-filter:none; color:#e8e2f2; font-weight:400; font-size:.9rem;
+          text-decoration:underline; text-underline-offset:3px; }
+
+  /* step 2: self-contained distorted-text captcha */
+  #capCanvas { display:block; margin:14px auto 4px; width:min(100%,264px); border-radius:14px;
+               border:1px solid rgba(255,255,255,.18); cursor:pointer; }
+  #capIn { width:100%; margin-top:8px; padding:13px 16px; border-radius:999px; text-align:center;
+           background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.2); color:#fff;
+           font-size:1.1rem; letter-spacing:.25em; text-indent:.25em;
+           font-family:ui-monospace,Consolas,monospace; outline:none; text-transform:uppercase; }
+  #capIn:focus { border-color:#ff4fa8; }
+
+  /* step 3: first-party 30s ad video (same-origin: nothing for ad blockers to block) */
+  #adWrap { position:relative; width:100%; aspect-ratio:16/9; margin:4px 0 2px;
+            border-radius:20px; overflow:hidden; border:1px solid rgba(255,255,255,.16); }
+  #adVid { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; background:#000; }
+  #adOverlay { position:absolute; inset:0; z-index:2; display:flex; flex-direction:column;
+               align-items:center; justify-content:center; gap:10px;
+               background:rgba(23,9,46,.5); backdrop-filter:blur(6px); }
+  #adOverlay[hidden] { display:none; }
+  #adOverlay button { width:auto; }
+  #adCount { font-size:3rem; font-weight:700; line-height:1; }
+  #adPill { position:absolute; top:10px; right:10px; z-index:3; padding:4px 12px; border-radius:999px;
+            background:rgba(23,9,46,.6); border:1px solid rgba(255,255,255,.25);
+            backdrop-filter:blur(6px); font-size:.85rem; }
+  .tiny { margin:0; font-size:.66rem; letter-spacing:.16em; text-transform:uppercase;
+          color:rgba(255,255,255,.6); }
+
+  .done svg { width:22px; height:22px; }
+  .done .ring { display:flex; align-items:center; justify-content:center; width:52px; height:52px;
+                margin:2px auto 12px; border-radius:50%;
+                background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.28);
+                box-shadow:inset 0 1px 0 rgba(255,255,255,.4); }
+  .done p { margin:0; font-size:1.02rem; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+
+  <!-- 1: enter the code shown on the locked PC -->
+  <section id="s1">
+    <p class="lead">Enter the 6-digit code shown on your PC.</p>
+    <div class="otp">
+      <input type="text" maxlength="1" inputmode="numeric" aria-label="digit 1">
+      <input type="text" maxlength="1" inputmode="numeric" aria-label="digit 2">
+      <input type="text" maxlength="1" inputmode="numeric" aria-label="digit 3">
+      <input type="text" maxlength="1" inputmode="numeric" aria-label="digit 4">
+      <input type="text" maxlength="1" inputmode="numeric" aria-label="digit 5">
+      <input type="text" maxlength="1" inputmode="numeric" aria-label="digit 6">
+    </div>
+    <p class="count" id="count"></p>
+    <p class="err" id="e1"></p>
+    <button id="b1" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
+      <span>Continue</span>
+    </button>
+  </section>
+
+  <!-- 2: real captcha - distorted text you must actually solve (click image = new one) -->
+  <section id="s2" hidden>
+    <canvas id="capCanvas" width="264" height="88" aria-label="captcha image"></canvas>
+    <input id="capIn" type="text" maxlength="5" autocomplete="off" autocapitalize="characters"
+           spellcheck="false" aria-label="Type the characters shown above">
+    <p class="tiny" style="margin-top:10px">can't read it? click the image</p>
+    <p class="err" id="e2"></p>
+  </section>
+
+  <!-- 3: real 30s unskippable ad - first-party video, served from this same origin -->
+  <section id="s3" hidden>
+    <div id="adWrap">
+      <video id="adVid" src="ad.mp4" playsinline preload="auto" loop></video>
+      <div id="adOverlay"><div id="adCount">30</div><p class="tiny">unskippable</p>
+        <button id="b2">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          <span>Watch the ad</span>
+        </button></div>
+      <div id="adPill" hidden>30s</div>
+    </div>
+    <p class="err" id="e3"></p>
+    <button id="b3" class="link" hidden>Send the unlock signal again</button>
+  </section>
+
+  <!-- 4: done -->
+  <section id="s4" hidden>
+    <div class="done">
+      <div class="ring">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      </div>
+      <p>PC unlocked &mdash; you can close this page.</p>
+    </div>
+  </section>
+
+</main>
+
+<script>
+"use strict";
+// Step 1: pair with the PC over public ntfy.sh topics derived from the code + 60s slot.
+// Step 2: self-contained distorted-text captcha (no third-party key, must be solved).
+// Step 3: first-party 30s ad (docs/ad.mp4, same origin -> ad blockers have nothing
+//         to block); the page enforces 30 seconds actually watched - seeking or
+//         looping cannot skip it.
+// Step 4: publish {"t":"unlock"} to the paired session topic -> the PC exits.
+
+const NTFY = "https://ntfy.sh";
+const SLOT_MS = 60000;
+const AD_SECONDS = 30;                 // seconds of ad you actually have to watch
+
+const $ = (id) => document.getElementById(id);
+let session = null;          // vcs-... topic the PC handed us after pairing
+let fillSlot = null;
+
+function showStep(n) {
+  for (const id of ["s1", "s2", "s3", "s4"]) $(id).hidden = true;
+  $("s" + n).hidden = false;
+}
+
+function nowSlot() { return Math.floor(Date.now() / SLOT_MS); }
+
+// must match main.py: "vc2-" + sha256("vc2|code|slot")[:20]
+async function topicFor(code, slot) {
+  const buf = await crypto.subtle.digest("SHA-256",
+    new TextEncoder().encode("vc2|" + code + "|" + slot));
+  const hex = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return "vc2-" + hex.slice(0, 20);
+}
+
+function publish(topic, obj) {
+  return fetch(NTFY + "/" + topic, { method: "POST", body: JSON.stringify(obj) });
+}
+
+// ---------- step 1: code + pairing ----------
+const inputs = [...document.querySelectorAll(".otp input")];
+
+function otpValue() { return inputs.map((i) => i.value).join(""); }
+
+function refresh() {
+  const full = otpValue().length === 6;
+  $("b1").disabled = !full || $("b1").dataset.busy === "1";
+  if (full) fillSlot = nowSlot();
+}
+
+inputs.forEach((input, idx) => {
+  input.addEventListener("input", () => {
+    input.value = input.value.replace(/\D/g, "").slice(-1);
+    if (input.value && idx < inputs.length - 1) inputs[idx + 1].focus();
+    refresh();
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Backspace" && !input.value && idx > 0) {
+      inputs[idx - 1].value = "";
+      inputs[idx - 1].focus();
+      refresh();
+    }
+  });
+});
+
+// 60s countdown (same slot maths as the PC)
+setInterval(() => {
+  $("count").textContent = "Resets in " + (60 - Math.floor(Date.now() / 1000) % 60) + "s";
+}, 250);
+
+// pair with the PC: subscribe, publish {"t":"pair"}, wait for {"t":"pong"}
+async function pairWithPC(code) {
+  const slot = nowSlot();
+  const topics = [];
+  for (const s of [slot - 1, slot, slot + 1]) topics.push(await topicFor(code, s));
+  return new Promise((resolve, reject) => {
+    const nonce = crypto.randomUUID().replace(/-/g, "");
+    let done = false;
+    const finish = (fn, v) => {
+      if (done) return;
+      done = true;
+      es.close();
+      clearTimeout(deadline);
+      fn(v);
+    };
+    const es = new EventSource(NTFY + "/" + topics.join(",") + "/sse");
+    const deadline = setTimeout(() => finish(reject), 20000);
+    es.onmessage = (e) => {
+      try {
+        const m = JSON.parse(e.data);
+        if (m.event !== "message") return;
+        const p = JSON.parse(m.message);
+        if (p.t === "pong" && p.nonce === nonce && p.session) finish(resolve, p.session);
+      } catch (err) { /* not ours */ }
+    };
+    const ping = () => {
+      if (done) return;
+      for (const t of topics) publish(t, { t: "pair", code, nonce }).catch(() => {});
+    };
+    if (es.readyState === 1) ping(); else es.onopen = ping;
+    setTimeout(ping, 5000);              // retries in case the PC is mid-reconnect
+    setTimeout(ping, 10000);
+  });
+}
+
+$("b1").addEventListener("click", async () => {
+  const code = otpValue();
+  if (code.length !== 6) return;
+  $("e1").textContent = "";
+  if (nowSlot() - (fillSlot ?? -99) > 1) {
+    inputs.forEach((i) => (i.value = ""));
+    refresh();
+    inputs[0].focus();
+    $("e1").textContent = "The code changed. Enter the new one shown on the PC.";
+    return;
+  }
+  const btn = $("b1");
+  btn.dataset.busy = "1";
+  btn.disabled = true;
+  btn.querySelector("span").textContent = "Syncing with your PC...";
+  try {
+    session = await pairWithPC(code);
+    showStep(2);
+    newCaptcha();
+  } catch (e) {
+    $("e1").textContent = "Could not pair with your PC. Make sure the code matches the " +
+      "one currently shown on the PC and it is still online.";
+  }
+  btn.dataset.busy = "0";
+  btn.querySelector("span").textContent = "Continue";
+  refresh();
+});
+
+// ---------- step 2: real captcha (distorted text, click the image for a new one) ----------
+const CAP_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+let capText = "";
+
+function drawCaptcha() {
+  const c = $("capCanvas"), x = c.getContext("2d"), w = c.width, h = c.height;
+  x.clearRect(0, 0, w, h);
+  x.fillStyle = "#221E33";
+  x.fillRect(0, 0, w, h);
+  x.strokeStyle = "rgba(255,255,255,.22)";
+  x.lineWidth = 1.5;
+  for (let i = 0; i < 3; i++) {                     // strike-through curves
+    x.beginPath();
+    x.moveTo(0, Math.random() * h);
+    x.bezierCurveTo(w * .3, Math.random() * h, w * .6, Math.random() * h, w, Math.random() * h);
+    x.stroke();
+  }
+  for (let i = 0; i < 140; i++) {                   // grain
+    x.fillStyle = "rgba(255,255,255," + (0.03 + Math.random() * 0.10).toFixed(2) + ")";
+    x.fillRect(Math.random() * w, Math.random() * h, 1.6, 1.6);
+  }
+  for (let i = 0; i < capText.length; i++) {
+    x.save();
+    x.translate(w / capText.length * (i + 0.5) + (Math.random() * 8 - 4),
+                h / 2 + (Math.random() * 14 - 7));
+    x.rotate((Math.random() - 0.5) * 0.44);
+    x.font = "bold " + Math.round(30 + Math.random() * 10) + "px " +
+             ["Consolas", "Georgia", "Verdana"][i % 3] + ", monospace";
+    x.fillStyle = i % 2 ? "#FFFFFF" : "#FF9DCB";
+    x.fillText(capText[i], 0, 12);
+    x.restore();
+  }
+}
+
+function newCaptcha() {
+  capText = [...crypto.getRandomValues(new Uint8Array(5))]
+    .map((b) => CAP_CHARS[b % CAP_CHARS.length]).join("");
+  drawCaptcha();
+  $("capIn").value = "";
+  $("e2").textContent = "";
+  $("capIn").focus();
+}
+
+$("capCanvas").addEventListener("click", newCaptcha);
+
+$("capIn").addEventListener("input", () => {
+  const v = $("capIn");
+  v.value = v.value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  if (v.value.length < 5) { $("e2").textContent = ""; return; }
+  if (v.value === capText) {
+    setTimeout(() => showStep(3), 350);
+  } else {
+    $("e2").textContent = "Not quite - here is a new one.";
+    newCaptcha();
+  }
+});
+
+// ---------- step 3: first-party 30s unskippable ad ----------
+const ad = $("adVid");
+let watched = 0, lastT = 0, adDone = false;
+
+$("b2").addEventListener("click", () => {
+  $("e3").textContent = "";
+  ad.play().then(() => {
+    $("adOverlay").hidden = true;
+    $("adPill").hidden = false;
+  }).catch(() => {
+    $("e3").textContent = "Tap the ad again to start playback.";
+  });
+});
+
+ad.addEventListener("timeupdate", () => {
+  const t = ad.currentTime;
+  // only true forward playback counts; a seek jump (t - lastT >= 1) adds nothing,
+  // a loop restart (t < lastT) just keeps accumulating after it
+  if (t >= lastT && t - lastT < 1) watched += t - lastT;
+  lastT = t;
+  $("adPill").textContent = Math.max(0, Math.ceil(AD_SECONDS - watched)) + "s";
+  if (!adDone && watched >= AD_SECONDS) {
+    adDone = true;
+    ad.pause();
+    $("adPill").hidden = true;
+    sendUnlock();
+  }
+});
+
+ad.addEventListener("error", () => {
+  if (adDone) return;
+  $("adOverlay").hidden = false;
+  $("adPill").hidden = true;
+  $("b2").querySelector("span").textContent = "Retry ad";
+  $("e3").textContent = "The ad video failed to load. Retry.";
+});
+
+// ---------- step 4: unlock ----------
+async function sendUnlock() {
+  $("b3").hidden = true;
+  try {
+    if (!session) throw new Error("no session");
+    await publish(session, { t: "unlock" });
+    showStep(4);
+  } catch (e) {
+    $("e3").textContent = "Could not send the unlock signal. Retry below.";
+    $("b3").hidden = false;
+  }
+}
+
+$("b3").addEventListener("click", sendUnlock);
+</script>
+</body>
+</html>
