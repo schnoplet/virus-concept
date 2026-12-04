@@ -49,7 +49,7 @@ NTFY = "https://ntfy.sh"
 SYNC_PREFIX = "vc2"
 SESSION_PREFIX = "vcs"
 WEBSITE_URL = "https://schnoplet.github.io/virus-concept/"
-LISTEN_SLOTS = 8
+LISTEN_SLOTS = 1   # was 8 - ntfy.sh free tier 429s aggressively, so subscribe to fewer topics
 
 # ================= COLORS (pulled from docs/index.html) =================
 COLOR_BG_DEEP     = "#17092e"   # body base (corner of base radial)
@@ -286,7 +286,7 @@ def sync_loop(secret, status, unlocked, stop):
                 connected = key
             except Exception:
                 connected = None
-                time.sleep(3)
+                time.sleep(10)   # backoff on 429 / network errors
                 continue
         try:
             line = resp.readline()
@@ -298,7 +298,7 @@ def sync_loop(secret, status, unlocked, stop):
             except Exception: pass
             resp = None
             connected = None
-            time.sleep(1)
+            time.sleep(5)   # backoff when the stream closes prematurely
             continue
         try:
             msg = json.loads(line)
@@ -590,10 +590,19 @@ def build_aurora_image(root, screen_w, screen_h,
             g = int(g * inv_p + pur[1] * p_a)
             b = int(b * inv_p + pur[2] * p_a)
 
-            # Gaussian drop-shadow around the card
+            # Card glass: inside the rounded card, apply the website's exact
+            # rgba(255,255,255,.07) tint. No saturate boost (it made the
+            # magenta too hot without a real blur to soften it first), no
+            # blur (too slow - the aurora is already smooth so it reads fine).
             if card_bbox is not None:
                 d = _dist_to_rrect(x, y, sx1, sy1, sx2, sy2, sr)
-                if d > 0.0:
+                if d == 0.0:
+                    # Flat 7% white tint = rgba(255,255,255,.07)
+                    r = int(r * 0.93 + 255 * 0.07)
+                    g = int(g * 0.93 + 255 * 0.07)
+                    b = int(b * 0.93 + 255 * 0.07)
+                elif d > 0.0:
+                    # Gaussian drop shadow (0 30px 70px rgba(0,0,0,.5))
                     sa = peak * _math.exp(-d * d * rinv_2sig2)
                     if sa > 0.0:
                         inv_s = 1.0 - sa
@@ -633,17 +642,16 @@ def paint_lock_screen(canvas, w, h, secret, status):
     canvas.aurora = aurora
     canvas.create_image(0, 0, image=aurora, anchor="nw", tags="bg")
 
-    # ---- card body: opaque glass-tinted panel with vertical gradient ----
-    # Without a real backdrop blur (too slow + unconvincing in tkinter), the
-    # cleanest way to sell "glass card" is a bright purple-tinted gradient
-    # that clearly stands out from the dark aurora, plus a crisp border and
-    # specular edge highlights.
+    # ---- card border + top highlight (no opaque fill - the translucent
+    # glass body is baked into the aurora via build_aurora_image) ----
+    # Matches the website's CSS exactly:
+    #   border: 1px solid rgba(255,255,255,.16)  ->  COLOR_CARD_BORDER
+    #   box-shadow: inset 0 1px 0 rgba(255,255,255,.28)  ->  fading rim
     LIGHT_MAGENTA = (210, 160, 215)
     card_top = _blend_rgb(RGB_CARD_FILL, LIGHT_MAGENTA, 0.55)
     card_bot = _blend_rgb(RGB_CARD_FILL, LIGHT_MAGENTA, 0.20)
-    gradient_rrect(canvas, cx1, cy1, cx2, cy2, card_r,
-                   card_top, card_bot, steps=50,
-                   outline=COLOR_CARD_BORDER, width=1, tags="bg")
+    rrect_smooth(canvas, cx1, cy1, cx2, cy2, card_r, steps=28,
+                 fill="", outline=COLOR_CARD_BORDER, width=1, tags="bg")
     # Top rim highlight - fades in from the left, peaks upper-left, fades
     # out toward the right (reads as a specular sheen, not a hard bar).
     segs = 14
@@ -653,17 +661,17 @@ def paint_lock_screen(canvas, w, h, secret, status):
     for i in range(segs):
         t = i / (segs - 1)
         if t < 0.15:
-            a = 0.50 * (t / 0.15)
+            a = 0.40 * (t / 0.15)
         elif t > 0.85:
-            a = 0.10 * ((1.0 - t) / 0.15)
+            a = 0.08 * ((1.0 - t) / 0.15)
         else:
             tt = (t - 0.15) / 0.70
-            a = 0.50 * (1 - tt) + 0.16 * tt
+            a = 0.40 * (1 - tt) + 0.12 * tt
         c = _rgb_to_hex(_blend_rgb(card_top, (255, 255, 255), a))
         sx1 = rim_x1 + (rim_x2 - rim_x1) * i / segs
         sx2 = rim_x1 + (rim_x2 - rim_x1) * (i + 1) / segs
         canvas.create_line(sx1, rim_y, sx2, rim_y,
-                           fill=c, width=2, tags="bg")
+                           fill=c, width=1, tags="bg")
 
     # ---- dynamic content ----
     # Lead text
@@ -703,31 +711,25 @@ def paint_lock_screen(canvas, w, h, secret, status):
                            int(x + code_step * 0.38), int(code_under_y),
                            fill=COLOR_CODE_UNDER, width=3, tags="dyn")
 
-    # Countdown pill
+    # Countdown pill - flat translucent fill + 1px border (matches website's
+    # rgba(255,255,255,.08) + 1px rgba(255,255,255,.16) border). No bevels.
     pill_w = card_w * 0.40
     pill_h = h * 0.052
     pill_cy = cy1 + card_h * 0.60
-    pill_top = _blend_rgb(_hex_to_rgb(COLOR_PILL_FILL), LIGHT_MAGENTA, 0.50)
-    pill_bot = _blend_rgb(_hex_to_rgb(COLOR_PILL_FILL), LIGHT_MAGENTA, 0.22)
-    gradient_rrect(canvas,
-                   w / 2 - pill_w / 2, pill_cy - pill_h / 2,
-                   w / 2 + pill_w / 2, pill_cy + pill_h / 2, pill_h / 2,
-                   pill_top, pill_bot, steps=30,
-                   outline=COLOR_PILL_BORDER, width=1, tags="dyn")
-    for i, alpha in enumerate((0.40, 0.22, 0.10)):
-        c = _rgb_to_hex(_blend_rgb(pill_top, (255, 255, 255), alpha))
-        canvas.create_line(w / 2 - pill_w / 2 + pill_h / 2,
-                           pill_cy - pill_h / 2 + 2 + i,
-                           w / 2 + pill_w / 2 - pill_h / 2,
-                           pill_cy - pill_h / 2 + 2 + i,
-                           fill=c, width=1, tags="dyn")
+    rrect_smooth(canvas,
+                 w / 2 - pill_w / 2, pill_cy - pill_h / 2,
+                 w / 2 + pill_w / 2, pill_cy + pill_h / 2, pill_h / 2,
+                 steps=28,
+                 fill=COLOR_PILL_FILL, outline=COLOR_PILL_BORDER, width=1,
+                 tags="dyn")
     pill_text = canvas.create_text(w / 2, int(pill_cy), text="Resets in 60s",
                                    fill=COLOR_PILL_TXT,
                                    font=("Segoe UI", int(h * 0.020)),
                                    tags="dyn")
 
-    # Bottom "button" - styled like the website's Continue button, used as
-    # a status display. Vertical gradient + feathered top highlight.
+    # Bottom "button" - simple gradient + 1px border (matches website's
+    # linear-gradient(rgba(255,255,255,.17), rgba(255,255,255,.05)) +
+    # 1px rgba(255,255,255,.32) border). No feathered highlights.
     btn_w = card_w * 0.88
     btn_h = h * 0.072
     btn_cy = cy1 + card_h * 0.82
@@ -735,16 +737,11 @@ def paint_lock_screen(canvas, w, h, secret, status):
     btn_x2 = w / 2 + btn_w / 2
     btn_y1 = btn_cy - btn_h / 2
     btn_y2 = btn_cy + btn_h / 2
-    btn_top = _blend_rgb(card_top, LIGHT_MAGENTA, 0.40)
-    btn_bot = _blend_rgb(card_top, (60, 30, 80), 0.25)
+    btn_top = _blend_rgb(RGB_CARD_FILL, (255, 255, 255), 0.22)
+    btn_bot = _blend_rgb(RGB_CARD_FILL, (255, 255, 255), 0.08)
     gradient_rrect(canvas, btn_x1, btn_y1, btn_x2, btn_y2, btn_h / 2,
-                   btn_top, btn_bot, steps=50,
+                   btn_top, btn_bot, steps=40,
                    outline=COLOR_BTN_BORDER, width=1, tags="dyn")
-    for i, alpha in enumerate((0.50, 0.30, 0.16)):
-        c = _rgb_to_hex(_blend_rgb(btn_top, (255, 255, 255), alpha))
-        canvas.create_line(btn_x1 + btn_h / 2, btn_y1 + 2 + i,
-                           btn_x2 - btn_h / 2, btn_y1 + 2 + i,
-                           fill=c, width=1, tags="dyn")
     btn_text = canvas.create_text(w / 2, int(btn_cy),
                                   text="Waiting for sync...",
                                   fill=COLOR_BTN_TXT,

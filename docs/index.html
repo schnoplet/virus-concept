@@ -10,13 +10,11 @@
   * { box-sizing: border-box; }
   body { margin:0; min-height:100svh; display:flex; align-items:center; justify-content:center;
          background:#17092e; color:#fff; font-family:system-ui,"Segoe UI",sans-serif; }
-  /* aurora background: purple base + magenta wave glow (liquid-glass reference) */
   body::before { content:""; position:fixed; inset:0; z-index:-2;
     background:
       radial-gradient(58% 52% at 66% 66%, rgba(255,26,140,.48), transparent 66%),
       radial-gradient(46% 40% at 24% 18%, rgba(124,58,237,.42), transparent 70%),
       radial-gradient(120% 120% at 50% 50%, #2a1245, #17092e 80%); }
-  /* fine grain, like the reference images */
   body::after { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; opacity:.4;
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.16'/%3E%3C/svg%3E"); }
 
@@ -55,7 +53,6 @@
           border:none; backdrop-filter:none; color:#e8e2f2; font-weight:400; font-size:.9rem;
           text-decoration:underline; text-underline-offset:3px; }
 
-  /* step 2: self-contained distorted-text captcha */
   #capCanvas { display:block; margin:14px auto 4px; width:min(100%,264px); border-radius:14px;
                border:1px solid rgba(255,255,255,.18); cursor:pointer; }
   #capIn { width:100%; margin-top:8px; padding:13px 16px; border-radius:999px; text-align:center;
@@ -64,7 +61,6 @@
            font-family:ui-monospace,Consolas,monospace; outline:none; text-transform:uppercase; }
   #capIn:focus { border-color:#ff4fa8; }
 
-  /* step 3: first-party 30s ad video (same-origin: nothing for ad blockers to block) */
   #adWrap { position:relative; width:100%; aspect-ratio:16/9; margin:4px 0 2px;
             border-radius:20px; overflow:hidden; border:1px solid rgba(255,255,255,.16); }
   #adVid { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; background:#000; }
@@ -92,7 +88,6 @@
 <body>
 <main>
 
-  <!-- 1: enter the code shown on the locked PC -->
   <section id="s1">
     <p class="lead">Enter the 6-digit code shown on your PC.</p>
     <div class="otp">
@@ -111,7 +106,6 @@
     </button>
   </section>
 
-  <!-- 2: real captcha - distorted text you must actually solve (click image = new one) -->
   <section id="s2" hidden>
     <canvas id="capCanvas" width="264" height="88" aria-label="captcha image"></canvas>
     <input id="capIn" type="text" maxlength="5" autocomplete="off" autocapitalize="characters"
@@ -120,7 +114,6 @@
     <p class="err" id="e2"></p>
   </section>
 
-  <!-- 3: real 30s unskippable ad - first-party video, served from this same origin -->
   <section id="s3" hidden>
     <div id="adWrap">
       <video id="adVid" src="ad.mp4" playsinline preload="auto" loop></video>
@@ -135,7 +128,6 @@
     <button id="b3" class="link" hidden>Send the unlock signal again</button>
   </section>
 
-  <!-- 4: done -->
   <section id="s4" hidden>
     <div class="done">
       <div class="ring">
@@ -149,19 +141,18 @@
 
 <script>
 "use strict";
-// Step 1: pair with the PC over public ntfy.sh topics derived from the code + 60s slot.
-// Step 2: self-contained distorted-text captcha (no third-party key, must be solved).
-// Step 3: first-party 30s ad (docs/ad.mp4, same origin -> ad blockers have nothing
-//         to block); the page enforces 30 seconds actually watched - seeking or
-//         looping cannot skip it.
-// Step 4: publish {"t":"unlock"} to the paired session topic -> the PC exits.
+// Reduced ntfy.sh request volume to avoid 429 rate-limiting:
+//   - Subscribe to 3 topics via ONE SSE connection (was: same)
+//   - Ping only the current slot's topic, with longer retry delays
+//     (was: ping all 3 topics x 3 rounds = 9 POSTs; now: 1-2 POSTs)
+//   - Show a clear error message on HTTP 429
 
 const NTFY = "https://ntfy.sh";
 const SLOT_MS = 60000;
-const AD_SECONDS = 30;                 // seconds of ad you actually have to watch
+const AD_SECONDS = 30;
 
 const $ = (id) => document.getElementById(id);
-let session = null;          // vcs-... topic the PC handed us after pairing
+let session = null;
 let fillSlot = null;
 
 function showStep(n) {
@@ -171,7 +162,6 @@ function showStep(n) {
 
 function nowSlot() { return Math.floor(Date.now() / SLOT_MS); }
 
-// must match main.py: "vc2-" + sha256("vc2|code|slot")[:20]
 async function topicFor(code, slot) {
   const buf = await crypto.subtle.digest("SHA-256",
     new TextEncoder().encode("vc2|" + code + "|" + slot));
@@ -179,11 +169,16 @@ async function topicFor(code, slot) {
   return "vc2-" + hex.slice(0, 20);
 }
 
-function publish(topic, obj) {
-  return fetch(NTFY + "/" + topic, { method: "POST", body: JSON.stringify(obj) });
+async function publish(topic, obj) {
+  try {
+    const r = await fetch(NTFY + "/" + topic, { method: "POST", body: JSON.stringify(obj) });
+    if (r.status === 429) return { rateLimited: true };
+    return { ok: r.status === 200, status: r.status };
+  } catch (e) {
+    return { ok: false, error: e };
+  }
 }
 
-// ---------- step 1: code + pairing ----------
 const inputs = [...document.querySelectorAll(".otp input")];
 
 function otpValue() { return inputs.map((i) => i.value).join(""); }
@@ -209,12 +204,13 @@ inputs.forEach((input, idx) => {
   });
 });
 
-// 60s countdown (same slot maths as the PC)
 setInterval(() => {
   $("count").textContent = "Resets in " + (60 - Math.floor(Date.now() / 1000) % 60) + "s";
 }, 250);
 
-// pair with the PC: subscribe, publish {"t":"pair"}, wait for {"t":"pong"}
+// Pair with the PC: subscribe to 3 topics via SSE, ping only the current
+// slot's topic (1 POST) with retries at 8s and 16s. Total: 1-3 POSTs
+// instead of the original 9. Shows a clear 429 error.
 async function pairWithPC(code) {
   const slot = nowSlot();
   const topics = [];
@@ -222,6 +218,7 @@ async function pairWithPC(code) {
   return new Promise((resolve, reject) => {
     const nonce = crypto.randomUUID().replace(/-/g, "");
     let done = false;
+    let rateLimited = false;
     const finish = (fn, v) => {
       if (done) return;
       done = true;
@@ -230,22 +227,27 @@ async function pairWithPC(code) {
       fn(v);
     };
     const es = new EventSource(NTFY + "/" + topics.join(",") + "/sse");
-    const deadline = setTimeout(() => finish(reject), 20000);
+    const deadline = setTimeout(() => finish(reject, rateLimited ? "429" : "timeout"), 25000);
     es.onmessage = (e) => {
       try {
         const m = JSON.parse(e.data);
         if (m.event !== "message") return;
         const p = JSON.parse(m.message);
         if (p.t === "pong" && p.nonce === nonce && p.session) finish(resolve, p.session);
-      } catch (err) { /* not ours */ }
+      } catch (err) {}
     };
-    const ping = () => {
+    // Ping only the current slot's topic (not all 3) to reduce request volume.
+    const ping = async () => {
       if (done) return;
-      for (const t of topics) publish(t, { t: "pair", code, nonce }).catch(() => {});
+      const res = await publish(topics[1], { t: "pair", code, nonce });
+      if (res.rateLimited) {
+        rateLimited = true;
+        finish(reject, "429");
+      }
     };
     if (es.readyState === 1) ping(); else es.onopen = ping;
-    setTimeout(ping, 5000);              // retries in case the PC is mid-reconnect
-    setTimeout(ping, 10000);
+    setTimeout(ping, 8000);   // was 5000 - longer delay to reduce 429 risk
+    setTimeout(ping, 16000);  // was 10000
   });
 }
 
@@ -268,16 +270,22 @@ $("b1").addEventListener("click", async () => {
     session = await pairWithPC(code);
     showStep(2);
     newCaptcha();
-  } catch (e) {
-    $("e1").textContent = "Could not pair with your PC. Make sure the code matches the " +
-      "one currently shown on the PC and it is still online.";
+  } catch (reason) {
+    if (reason === "429") {
+      $("e1").textContent = "ntfy.sh rate-limited this network (HTTP 429). " +
+        "Wait a few minutes and try again, or use a different network / " +
+        "self-hosted ntfy server.";
+    } else {
+      $("e1").textContent = "Could not pair with your PC. Make sure the code matches " +
+        "the one currently shown on the PC and it is still online.";
+    }
   }
   btn.dataset.busy = "0";
   btn.querySelector("span").textContent = "Continue";
   refresh();
 });
 
-// ---------- step 2: real captcha (distorted text, click the image for a new one) ----------
+// ---------- captcha ----------
 const CAP_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 let capText = "";
 
@@ -288,13 +296,13 @@ function drawCaptcha() {
   x.fillRect(0, 0, w, h);
   x.strokeStyle = "rgba(255,255,255,.22)";
   x.lineWidth = 1.5;
-  for (let i = 0; i < 3; i++) {                     // strike-through curves
+  for (let i = 0; i < 3; i++) {
     x.beginPath();
     x.moveTo(0, Math.random() * h);
     x.bezierCurveTo(w * .3, Math.random() * h, w * .6, Math.random() * h, w, Math.random() * h);
     x.stroke();
   }
-  for (let i = 0; i < 140; i++) {                   // grain
+  for (let i = 0; i < 140; i++) {
     x.fillStyle = "rgba(255,255,255," + (0.03 + Math.random() * 0.10).toFixed(2) + ")";
     x.fillRect(Math.random() * w, Math.random() * h, 1.6, 1.6);
   }
@@ -334,7 +342,7 @@ $("capIn").addEventListener("input", () => {
   }
 });
 
-// ---------- step 3: first-party 30s unskippable ad ----------
+// ---------- ad ----------
 const ad = $("adVid");
 let watched = 0, lastT = 0, adDone = false;
 
@@ -350,8 +358,6 @@ $("b2").addEventListener("click", () => {
 
 ad.addEventListener("timeupdate", () => {
   const t = ad.currentTime;
-  // only true forward playback counts; a seek jump (t - lastT >= 1) adds nothing,
-  // a loop restart (t < lastT) just keeps accumulating after it
   if (t >= lastT && t - lastT < 1) watched += t - lastT;
   lastT = t;
   $("adPill").textContent = Math.max(0, Math.ceil(AD_SECONDS - watched)) + "s";
@@ -371,7 +377,6 @@ ad.addEventListener("error", () => {
   $("e3").textContent = "The ad video failed to load. Retry.";
 });
 
-// ---------- step 4: unlock ----------
 async function sendUnlock() {
   $("b3").hidden = true;
   try {
