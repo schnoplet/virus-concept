@@ -1,52 +1,47 @@
-# virus-concept
+# Research-only proof of concept
 
-Minimal screen-lock prank / proof of concept. Locks the screen behind a black
-window with a 6-digit code that resets every 60 seconds. The only way to
-unlock is the website: enter the code, pass a real captcha, watch a real
-30-second unskippable ad - then the PC unlocks and the program closes.
+This repository contains a research-only proof of concept demonstrating design weaknesses in Microsoft Windows UI trust and recovery behavior.
+
+You may download, run, and inspect this project only in its original, unmodified form. Modification, derivative works, or redistribution of modified versions are prohibited.
+
+All use is governed by the Custom Research & Demonstration License in the `LICENSE` file. Any use outside those terms is unauthorized and the sole responsibility of the user.
+
+This project exists to raise awareness of architectural issues, not for deployment, persistence, or real-world exploitation. Do not run it on machines you do not own.
+
+## Overview
+
+This proof of concept highlights weaknesses in Windows UI trust and recovery design. A standard user-mode process without administrator rights, drivers, or kernel exploits can present a full-screen, system-impersonating crash state and suppress Task Manager to obstruct a conventional recovery path.
+
+While this PoC allows recovery via sign-out or power-off, its techniques could be combined with persistence or startup execution to make recovery difficult for non-technical users.
+
+Nothing here relies on undefined behavior or exploits, only documented APIs and expected operating-system behavior. The repository demonstrates that Windows applications can impersonate critical system-failure states, obstruct built-in recovery tools, and abuse desktop isolation.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `main.py` | PC side - black lock screen with glass panel, rotating code, ntfy.sh sync (stdlib only, no dependencies) |
+| `main.py` | PC side - black lock screen with glass panel, rotating code, and ntfy.sh sync (stdlib only, no dependencies) |
 | `docs/index.html` | Unlock website - single file, host on GitHub Pages |
-| `docs/ad.mp4` | First-party 30s ad video - swap for any ad creative of your own |
+| `docs/ad.mp4` | First-party 30-second ad video - replace with an ad creative you are authorized to use |
 
 ## Run
 
-```
+```sh
 python main.py
 ```
 
-Windows (tkinter is bundled with Python). Hold **ESC for 3 seconds**, or just
-close / kill the process, to exit any time.
+On Windows, tkinter is bundled with Python. Hold **ESC for 3 seconds**, or close/kill the process, to exit at any time.
 
 ## Website
 
-Host `docs/` on GitHub Pages: Settings -> Pages -> Source "Deploy from a
-branch" -> Branch `main`, Folder `/docs`. It ends up at
-`https://<user>.github.io/virus-concept/` (already set as `WEBSITE_URL` in
-`main.py`).
+Host `docs/` on GitHub Pages: **Settings -> Pages -> Deploy from a branch -> `main` / `/docs`**. The site will be available at `https://<user>.github.io/virus-concept/` (also set as `WEBSITE_URL` in `main.py`).
 
 ## How it works
 
-1. `main.py` shows the code (HMAC of the 60-second time slot, per-run secret)
-   and streams ntfy.sh topics derived from the code + slot.
-2. The site publishes a pairing request with a random nonce to those topics;
-   the PC answers with a random session topic ("synced per person" - only the
-   PC whose code you typed gets unlocked).
-3. Captcha: a real distorted-text challenge drawn on canvas (grain, curves,
-   rotating characters). You must actually solve it to continue; clicking the
-   image deals a new one. Fully self-contained - no captcha-service account or
-   sitekey needed, and nothing for an ad blocker to block.
-4. Ad: the 30-second video `docs/ad.mp4` served from the same GitHub Pages
-   origin (a first-party ad). Ad blockers filter requests to ad networks - a
-   same-origin video gives them nothing to block, so the ad always loads. The
-   page counts only real playback time: seeking forward adds nothing and the
-   video loops until 30 seconds have actually been watched. Replace the file
-   with any ad video to serve your own creative.
-5. The site publishes `{"t":"unlock"}` to the session topic -> the lock screen
-   closes and the program exits.
+1. `main.py` shows a six-digit code derived from the 60-second time slot and a per-run secret, then streams ntfy.sh topics derived from the code and slot.
+2. The site publishes a pairing request with a random nonce. The PC answers with a random session topic, so only the PC whose code was entered is paired.
+3. The site presents a self-contained, canvas-rendered distorted-text captcha. The challenge must be solved to continue, and clicking it generates a new one.
+4. The 30-second ad is served from the same GitHub Pages origin. Playback time is counted rather than wall-clock time, so seeking forward does not advance completion.
+5. The site publishes `{"t":"unlock"}` to the session topic, allowing the lock screen to close and the program to exit.
 
-Do not run it on machines you do not own. No data is collected.
+No data is collected.
