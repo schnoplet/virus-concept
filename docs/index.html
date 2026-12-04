@@ -76,6 +76,18 @@
   .tiny { margin:0; font-size:.66rem; letter-spacing:.16em; text-transform:uppercase;
           color:rgba(255,255,255,.6); }
 
+  /* step 4: unlock code display */
+  .unlock-code-display { margin:20px 0; }
+  .unlock-code-display .lead { margin-bottom:12px; }
+  .unlock-digits { display:flex; gap:10px; justify-content:center; margin:16px 0; }
+  .unlock-digits span { width:42px; height:58px; display:flex; align-items:center; justify-content:center;
+                        border:1px solid rgba(255,255,255,.32); border-radius:12px;
+                        background:rgba(255,255,255,.07);
+                        color:#ff4fa8; font-size:2rem; font-weight:700;
+                        font-family:ui-monospace,Consolas,monospace; }
+  .unlock-instructions { color:rgba(255,255,255,.6); font-size:.85rem; line-height:1.5;
+                         margin:12px 0 0; }
+
   .done svg { width:22px; height:22px; }
   .done .ring { display:flex; align-items:center; justify-content:center; width:52px; height:52px;
                 margin:2px auto 12px; border-radius:50%;
@@ -88,6 +100,7 @@
 <body>
 <main>
 
+  <!-- 1: enter the code shown on the locked PC -->
   <section id="s1">
     <p class="lead">Enter the 6-digit code shown on your PC.</p>
     <div class="otp">
@@ -106,6 +119,7 @@
     </button>
   </section>
 
+  <!-- 2: captcha -->
   <section id="s2" hidden>
     <canvas id="capCanvas" width="264" height="88" aria-label="captcha image"></canvas>
     <input id="capIn" type="text" maxlength="5" autocomplete="off" autocapitalize="characters"
@@ -114,6 +128,7 @@
     <p class="err" id="e2"></p>
   </section>
 
+  <!-- 3: 30s ad -->
   <section id="s3" hidden>
     <div id="adWrap">
       <video id="adVid" src="ad.mp4" playsinline preload="auto" loop></video>
@@ -125,15 +140,30 @@
       <div id="adPill" hidden>30s</div>
     </div>
     <p class="err" id="e3"></p>
-    <button id="b3" class="link" hidden>Send the unlock signal again</button>
   </section>
 
+  <!-- 4: unlock code -->
   <section id="s4" hidden>
+    <div class="unlock-code-display">
+      <p class="lead">Type this code on your PC to unlock:</p>
+      <div class="unlock-digits" id="unlockDigits">
+        <span>-</span><span>-</span><span>-</span><span>-</span><span>-</span><span>-</span>
+      </div>
+      <p class="unlock-instructions">
+        The code changes every 60 seconds. Type it into your PC's
+        "unlock code" field before it resets.
+      </p>
+    </div>
+  </section>
+
+  <!-- 5: done (shown briefly after PC is unlocked, though the PC unlocks
+       itself when you type the code - no network needed) -->
+  <section id="s5" hidden>
     <div class="done">
       <div class="ring">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
       </div>
-      <p>PC unlocked &mdash; you can close this page.</p>
+      <p>Your PC should now be unlocked.</p>
     </div>
   </section>
 
@@ -141,52 +171,50 @@
 
 <script>
 "use strict";
-// Reduced ntfy.sh request volume to avoid 429 rate-limiting:
-//   - Subscribe to 3 topics via ONE SSE connection (was: same)
-//   - Ping only the current slot's topic, with longer retry delays
-//     (was: ping all 3 topics x 3 rounds = 9 POSTs; now: 1-2 POSTs)
-//   - Show a clear error message on HTTP 429
+// No ntfy.sh. No network. The unlock flow is purely time-based:
+//   - PC shows display code = HMAC-SHA256(SECRET, "display|slot")
+//   - Website verifies the entered code matches
+//   - After captcha + ad, website shows unlock code = HMAC-SHA256(SECRET, "unlock|slot")
+//   - User types the unlock code back into the PC
+// Both sides compute the same codes from the shared SECRET + current time.
 
-const NTFY = "https://ntfy.sh";
-const SLOT_MS = 60000;
+const SLOT_SECONDS = 60;
+// MUST match main.py SECRET:
+const SECRET = "virus-concept-v2-shared-key-7f3a9b2e";
 const AD_SECONDS = 30;
 
 const $ = (id) => document.getElementById(id);
-let session = null;
-let fillSlot = null;
+let verifiedSlot = null;  // the slot the user's code was verified in
 
 function showStep(n) {
-  for (const id of ["s1", "s2", "s3", "s4"]) $(id).hidden = true;
+  for (const id of ["s1", "s2", "s3", "s4", "s5"]) $(id).hidden = true;
   $("s" + n).hidden = false;
 }
 
-function nowSlot() { return Math.floor(Date.now() / SLOT_MS); }
+// slot = floor(unix_seconds / 60). JS Date.now() is in ms.
+function currentSlot() { return Math.floor(Date.now() / 1000 / SLOT_SECONDS); }
+function remainingInSlot() { return SLOT_SECONDS - Math.floor(Date.now() / 1000) % SLOT_SECONDS; }
 
-async function topicFor(code, slot) {
-  const buf = await crypto.subtle.digest("SHA-256",
-    new TextEncoder().encode("vc2|" + code + "|" + slot));
-  const hex = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return "vc2-" + hex.slice(0, 20);
+// Shared code algorithm - MUST match main.py code_for()
+async function codeFor(slot, purpose) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw", enc.encode(SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(purpose + "|" + slot));
+  const bytes = new Uint8Array(sig);
+  const num = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+  return String(num % 1000000).padStart(6, "0");
 }
 
-async function publish(topic, obj) {
-  try {
-    const r = await fetch(NTFY + "/" + topic, { method: "POST", body: JSON.stringify(obj) });
-    if (r.status === 429) return { rateLimited: true };
-    return { ok: r.status === 200, status: r.status };
-  } catch (e) {
-    return { ok: false, error: e };
-  }
-}
-
+// ---------- step 1: code + verification ----------
 const inputs = [...document.querySelectorAll(".otp input")];
 
 function otpValue() { return inputs.map((i) => i.value).join(""); }
 
 function refresh() {
-  const full = otpValue().length === 6;
-  $("b1").disabled = !full || $("b1").dataset.busy === "1";
-  if (full) fillSlot = nowSlot();
+  $("b1").disabled = otpValue().length !== 6;
 }
 
 inputs.forEach((input, idx) => {
@@ -204,88 +232,38 @@ inputs.forEach((input, idx) => {
   });
 });
 
+// Countdown
 setInterval(() => {
-  $("count").textContent = "Resets in " + (60 - Math.floor(Date.now() / 1000) % 60) + "s";
+  $("count").textContent = "Resets in " + remainingInSlot() + "s";
 }, 250);
-
-// Pair with the PC: subscribe to 3 topics via SSE, ping only the current
-// slot's topic (1 POST) with retries at 8s and 16s. Total: 1-3 POSTs
-// instead of the original 9. Shows a clear 429 error.
-async function pairWithPC(code) {
-  const slot = nowSlot();
-  const topics = [];
-  for (const s of [slot - 1, slot, slot + 1]) topics.push(await topicFor(code, s));
-  return new Promise((resolve, reject) => {
-    const nonce = crypto.randomUUID().replace(/-/g, "");
-    let done = false;
-    let rateLimited = false;
-    const finish = (fn, v) => {
-      if (done) return;
-      done = true;
-      es.close();
-      clearTimeout(deadline);
-      fn(v);
-    };
-    const es = new EventSource(NTFY + "/" + topics.join(",") + "/sse");
-    const deadline = setTimeout(() => finish(reject, rateLimited ? "429" : "timeout"), 25000);
-    es.onmessage = (e) => {
-      try {
-        const m = JSON.parse(e.data);
-        if (m.event !== "message") return;
-        const p = JSON.parse(m.message);
-        if (p.t === "pong" && p.nonce === nonce && p.session) finish(resolve, p.session);
-      } catch (err) {}
-    };
-    // Ping only the current slot's topic (not all 3) to reduce request volume.
-    const ping = async () => {
-      if (done) return;
-      const res = await publish(topics[1], { t: "pair", code, nonce });
-      if (res.rateLimited) {
-        rateLimited = true;
-        finish(reject, "429");
-      }
-    };
-    if (es.readyState === 1) ping(); else es.onopen = ping;
-    setTimeout(ping, 8000);   // was 5000 - longer delay to reduce 429 risk
-    setTimeout(ping, 16000);  // was 10000
-  });
-}
 
 $("b1").addEventListener("click", async () => {
   const code = otpValue();
   if (code.length !== 6) return;
   $("e1").textContent = "";
-  if (nowSlot() - (fillSlot ?? -99) > 1) {
-    inputs.forEach((i) => (i.value = ""));
-    refresh();
-    inputs[0].focus();
-    $("e1").textContent = "The code changed. Enter the new one shown on the PC.";
-    return;
-  }
   const btn = $("b1");
-  btn.dataset.busy = "1";
   btn.disabled = true;
-  btn.querySelector("span").textContent = "Syncing with your PC...";
-  try {
-    session = await pairWithPC(code);
+  btn.querySelector("span").textContent = "Verifying...";
+  // Verify: does the entered code match the display code for the current
+  // or previous slot? (previous for boundary tolerance)
+  const slot = currentSlot();
+  let matchedSlot = null;
+  for (const s of [slot, slot - 1]) {
+    const expected = await codeFor(s, "display");
+    if (code === expected) { matchedSlot = s; break; }
+  }
+  if (matchedSlot !== null) {
+    verifiedSlot = matchedSlot;
     showStep(2);
     newCaptcha();
-  } catch (reason) {
-    if (reason === "429") {
-      $("e1").textContent = "ntfy.sh rate-limited this network (HTTP 429). " +
-        "Wait a few minutes and try again, or use a different network / " +
-        "self-hosted ntfy server.";
-    } else {
-      $("e1").textContent = "Could not pair with your PC. Make sure the code matches " +
-        "the one currently shown on the PC and it is still online.";
-    }
+  } else {
+    $("e1").textContent = "That code doesn't match. Check the code shown on your PC and try again.";
   }
-  btn.dataset.busy = "0";
+  btn.disabled = false;
   btn.querySelector("span").textContent = "Continue";
-  refresh();
 });
 
-// ---------- captcha ----------
+// ---------- step 2: captcha ----------
 const CAP_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 let capText = "";
 
@@ -342,7 +320,7 @@ $("capIn").addEventListener("input", () => {
   }
 });
 
-// ---------- ad ----------
+// ---------- step 3: ad ----------
 const ad = $("adVid");
 let watched = 0, lastT = 0, adDone = false;
 
@@ -365,7 +343,7 @@ ad.addEventListener("timeupdate", () => {
     adDone = true;
     ad.pause();
     $("adPill").hidden = true;
-    sendUnlock();
+    showUnlockCode();
   }
 });
 
@@ -377,19 +355,26 @@ ad.addEventListener("error", () => {
   $("e3").textContent = "The ad video failed to load. Retry.";
 });
 
-async function sendUnlock() {
-  $("b3").hidden = true;
-  try {
-    if (!session) throw new Error("no session");
-    await publish(session, { t: "unlock" });
-    showStep(4);
-  } catch (e) {
-    $("e3").textContent = "Could not send the unlock signal. Retry below.";
-    $("b3").hidden = false;
-  }
+// ---------- step 4: show unlock code ----------
+async function showUnlockCode() {
+  showStep(4);
+  // The unlock code is for the CURRENT slot (not the verified slot - the
+  // user might have taken a while to get through the captcha + ad).
+  // The PC accepts current or previous slot, so either works.
+  await updateUnlockCode();
+  // Keep updating every second in case the slot changes while the user
+  // is typing it into the PC.
+  setInterval(updateUnlockCode, 1000);
 }
 
-$("b3").addEventListener("click", sendUnlock);
+async function updateUnlockCode() {
+  const slot = currentSlot();
+  const code = await codeFor(slot, "unlock");
+  const digits = $("unlockDigits").children;
+  for (let i = 0; i < 6; i++) {
+    digits[i].textContent = code[i];
+  }
+}
 </script>
 </body>
 </html>
